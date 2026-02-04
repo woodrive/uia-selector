@@ -148,6 +148,9 @@ class UIInspector(QMainWindow):
         # Update selector panel
         self.selector_panel.display_selector(control)
 
+        # Select the last item in selector panel to keep it synchronized
+        self.selector_panel.select_last_item()
+
         # Update highlight if enabled
         if self.highlight_action.isChecked():
             self._update_highlight(control)

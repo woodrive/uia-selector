@@ -120,9 +120,12 @@ class TreePanel(QTreeWidget):
         try:
             children = uia_helper.walk_children(parent_control)
 
-            for child_control in children:
+            for index, child_control in enumerate(children, start=1):
                 try:
                     child_item = self._create_tree_item(child_control)
+                    # Add index number to display name
+                    current_text = child_item.text(0)
+                    child_item.setText(0, f"{current_text}[{index}]")
                     parent_item.addChild(child_item)
 
                     # Add dummy child if this child has children
@@ -242,8 +245,6 @@ class TreePanel(QTreeWidget):
             self.element_selected.emit(selected_control)
 
         print(f"Selected item: {current_item.text(0)}")
-        self.setCurrentItem(current_item)
-        self.scrollToItem(current_item)
 
     def _controls_match(self, ctrl1: auto.Control, ctrl2: auto.Control) -> bool:
         """Check if two controls are the same."""

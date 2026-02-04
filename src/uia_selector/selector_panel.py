@@ -2,9 +2,9 @@
 
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QListWidget,
                                 QTextEdit, QPushButton, QListWidgetItem, QCheckBox,
-                                QLabel, QGroupBox)
+                                QLabel, QGroupBox, QApplication)
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QClipboard, QFont, QColor
+from PySide6.QtGui import QFont, QColor
 import uiautomation as auto
 from . import uia_helper
 from typing import List, Dict, Tuple
@@ -178,7 +178,7 @@ class SelectorPanel(QWidget):
         """Copy selector as multi-line formatted text."""
         text = self.selector_text.toPlainText()
         if text:
-            clipboard = QClipboard()
+            clipboard = QApplication.clipboard()
             clipboard.setText(text)
 
     def _copy_singleline(self):
@@ -203,7 +203,7 @@ class SelectorPanel(QWidget):
         text += ", ".join(parts)
         text += "]"
 
-        clipboard = QClipboard()
+        clipboard = QApplication.clipboard()
         clipboard.setText(text)
 
     def clear_selector(self):
