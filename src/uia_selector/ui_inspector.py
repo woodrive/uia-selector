@@ -11,6 +11,7 @@ from .tree_panel import TreePanel
 from .property_panel import PropertyPanel
 from .selector_panel import SelectorPanel
 from .element_picker import ElementPickerButton
+from .coordinate_helper import get_coordinate_helper
 
 
 class UIInspector(QMainWindow):
@@ -130,10 +131,14 @@ class UIInspector(QMainWindow):
         # Element picker
         self.picker_button = ElementPickerButton(self)
         self.picker_button.element_picked.connect(self._on_element_picked)
+        self.picker_button.cancelled.connect(self._on_picker_cancelled)
 
         # Highlight overlay
         self._highlight_overlay = None
         self._highlight_control = None
+        
+        # Coordinate helper
+        self._coord_helper = get_coordinate_helper()
 
     def _on_tree_element_selected(self, control: auto.Control):
         """Handle element selection from tree."""
@@ -195,8 +200,9 @@ class UIInspector(QMainWindow):
             # Clear existing highlight
             self._clear_highlight()
 
-            # Get bounding rectangle
+            # Get bounding rectangle and adjust for DPI
             rect = control.BoundingRectangle
+            left, top, width, height = self._coord_helper.adjust_bounding_rectangle(rect)
 
             # Create highlight overlay
             from PySide6.QtWidgets import QWidget
@@ -204,11 +210,9 @@ class UIInspector(QMainWindow):
             from PySide6.QtGui import QPainter, QPen, QColor
 
             class HighlightOverlay(QWidget):
-                def __init__(self, rect):
+                def __init__(self, left, top, width, height):
                     super().__init__()
-                    self.highlight_rect = QRect(rect.left, rect.top,
-                                               rect.right - rect.left,
-                                               rect.bottom - rect.top)
+                    self.highlight_rect = QRect(left, top, width, height)
                     self.setWindowFlags(Qt.WindowStaysOnTopHint |
                                       Qt.FramelessWindowHint |
                                       Qt.Tool |
@@ -224,7 +228,7 @@ class UIInspector(QMainWindow):
                     painter.setPen(pen)
                     painter.drawRect(0, 0, self.width() - 1, self.height() - 1)
 
-            self._highlight_overlay = HighlightOverlay(rect)
+            self._highlight_overlay = HighlightOverlay(left, top, width, height)
             self._highlight_overlay.show()
             self._highlight_control = control
 
@@ -242,7 +246,7 @@ class UIInspector(QMainWindow):
         """Handle element picked from picker tool."""
         # Show main window again
         self.show()
-
+        
         if not control:
             return
 
@@ -276,6 +280,12 @@ class UIInspector(QMainWindow):
             self.status_bar.showMessage(status_text)
         except:
             self.status_bar.showMessage("Element picked")
+        
+    def _on_picker_cancelled(self):
+        """Handle element picker cancelled."""
+        # Show main window again when cancelled
+        self.show()
+        self.status_bar.showMessage("Element selection cancelled")
 
     def _load_initial_tree(self):
         """Load the initial tree (desktop root)."""

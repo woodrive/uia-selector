@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt, Signal, QTimer, QRect, QPoint, QEvent
 from PySide6.QtGui import QPainter, QPen, QColor, QCursor, QFont
 import uiautomation as auto
 from . import uia_helper
+from .coordinate_helper import get_coordinate_helper
 import ctypes
 from ctypes import wintypes
 
@@ -13,6 +14,7 @@ class ElementPicker(QWidget):
     """Overlay widget for picking UI elements with crosshair cursor."""
 
     element_picked = Signal(object)  # Emits the picked Control object
+    cancelled = Signal()  # Emits when picking is cancelled
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -20,6 +22,7 @@ class ElementPicker(QWidget):
         self._current_control = None
         self._highlight_rect = None
         self._element_info = ""
+        self._was_cancelled = False
 
         # Setup overlay window - click-through
         self.setWindowFlags(
@@ -45,6 +48,9 @@ class ElementPicker(QWidget):
         self._user32 = ctypes.windll.user32
         self.VK_CONTROL = 0x11
         self.VK_LBUTTON = 0x01
+        
+        # Coordinate helper for DPI scaling
+        self._coord_helper = get_coordinate_helper()
 
     def start_picking(self):
         """Start the element picking mode."""
@@ -81,6 +87,11 @@ class ElementPicker(QWidget):
         self._current_control = None
         self._highlight_rect = None
         self._element_info = ""
+        
+        # Notify if cancelled
+        if self._was_cancelled:
+            self.cancelled.emit()
+            self._was_cancelled = False
 
     def _check_ctrl_click(self):
         """Check if Ctrl is pressed to select element or ESC to cancel."""
@@ -92,6 +103,7 @@ class ElementPicker(QWidget):
             VK_ESCAPE = 0x1B
             esc_state = self._user32.GetAsyncKeyState(VK_ESCAPE)
             if (esc_state & 0x8000) != 0:
+                self._was_cancelled = True
                 self.stop_picking()
                 return
 
@@ -116,23 +128,21 @@ class ElementPicker(QWidget):
         try:
             # Get cursor position
             cursor_pos = QCursor.pos()
-            x, y = cursor_pos.x(), cursor_pos.y()
+            
+            # Convert Qt coordinates to screen coordinates accounting for DPI
+            screen_x, screen_y = self._coord_helper.qt_to_screen_coordinates(cursor_pos)
 
             # Get control at cursor position
-            control = uia_helper.get_control_at_point(x, y)
+            control = uia_helper.get_control_at_point(screen_x, screen_y)
 
             if control:
                 self._current_control = control
 
-                # Get bounding rectangle
+                # Get bounding rectangle and adjust for DPI
                 try:
                     rect = control.BoundingRectangle
-                    self._highlight_rect = QRect(
-                        rect.left,
-                        rect.top,
-                        rect.right - rect.left,
-                        rect.bottom - rect.top
-                    )
+                    left, top, width, height = self._coord_helper.adjust_bounding_rectangle(rect)
+                    self._highlight_rect = QRect(left, top, width, height)
                 except:
                     self._highlight_rect = None
 
@@ -216,11 +226,13 @@ class ElementPickerButton(QWidget):
     """Button widget that activates element picker when clicked."""
 
     element_picked = Signal(object)  # Emits the picked Control object
+    cancelled = Signal()  # Emits when picking is cancelled
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._picker = ElementPicker()
         self._picker.element_picked.connect(self._on_element_picked)
+        self._picker.cancelled.connect(self._on_cancelled)
 
     def start_picking(self):
         """Start the element picking mode."""
@@ -229,3 +241,7 @@ class ElementPickerButton(QWidget):
     def _on_element_picked(self, control):
         """Handle element picked from picker."""
         self.element_picked.emit(control)
+        
+    def _on_cancelled(self):
+        """Handle picking cancelled."""
+        self.cancelled.emit()
