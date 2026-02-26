@@ -50,6 +50,12 @@ class UIInspector(QMainWindow):
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
         self.status_bar.showMessage("Ready")
+        
+        # Add author and version info to the right side of status bar
+        from PySide6.QtWidgets import QLabel
+        version_label = QLabel("Powered by Bosu v1.0.0")
+        version_label.setStyleSheet("color: gray; font-size: 10px;")
+        self.status_bar.addPermanentWidget(version_label)
 
     def _create_toolbar(self):
         """Create the toolbar with action buttons."""

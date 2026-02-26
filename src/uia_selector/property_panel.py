@@ -37,8 +37,9 @@ class PropertyPanel(QTableWidget):
         try:
             properties = uia_helper.get_control_properties(control)
 
-            # Define property display order
+            # Define property display order (grouped by category)
             property_order = [
+                # Basic identification
                 'ControlType',
                 'ClassName',
                 'Name',
@@ -47,8 +48,12 @@ class PropertyPanel(QTableWidget):
                 'FrameworkId',
                 'NativeWindowHandle',
                 'RuntimeId',
-                'BoundingRectangle',
                 'ProcessId',
+                
+                # Position and size
+                'BoundingRectangle',
+                
+                # State properties
                 'IsEnabled',
                 'IsOffscreen',
                 'IsKeyboardFocusable',
@@ -56,9 +61,70 @@ class PropertyPanel(QTableWidget):
                 'IsContentElement',
                 'IsControlElement',
                 'IsPassword',
+                'IsRequiredForForm',
+                'IsDataValidForForm',
+                'IsPeripheral',
+                
+                # Keyboard properties
                 'AcceleratorKey',
                 'AccessKey',
                 'HelpText',
+                
+                # Additional standard properties
+                'Orientation',
+                'ItemStatus',
+                'ItemType',
+                'AriaRole',
+                'AriaProperties',
+                'ProviderDescription',
+                'CultureId',
+                'FullDescription',
+                
+                # Hierarchical and relational properties
+                'Level',
+                'PositionInSet',
+                'SizeOfSet',
+                'ControllerFor',
+                'DescribedBy',
+                'FlowsTo',
+                'FlowsFrom',
+                'LandmarkType',
+                'LocalizedLandmarkType',
+                
+                # Annotation properties
+                'AnnotationTypes',
+                'AnnotationObjects',
+                
+                # Visual optimization
+                'OptimizeForVisualContent',
+                'LiveSetting',
+                
+                # MSAA/IAccessible properties (legacy accessibility)
+                'MSAA_Role',
+                'MSAA_State',
+                'MSAA_DefaultAction',
+                'MSAA_Description',
+                'MSAA_Value',
+                'MSAA_KeyboardShortcut',
+                'MSAA_ChildId',
+                'MSAA_Selection',
+                'aaRole',
+                'aaState',
+                'aaName',
+                'aaValue',
+                'aaDescription',
+                'aaDefaultAction',
+                'aaKeyboardShortcut',
+                'aaHelp',
+                
+                # Common custom properties
+                'App',
+                'Application',
+                'AppName',
+                'AppId',
+                
+                # Supported patterns (should be last)
+                'SupportedPatterns',
             ]
 
             # Add properties in order
