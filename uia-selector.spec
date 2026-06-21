@@ -19,6 +19,7 @@ a = Analysis(
     datas=[
         # Include README if needed
         ('README.md', '.'),
+        ('Main.ico', '.'),
     ],
     hiddenimports=[
         'uiautomation',
@@ -70,4 +71,6 @@ coll = COLLECT(
     upx=True,
     upx_exclude=[],
     name='UIASelector',
+    icon="Main.ico",
+    uac_admin=True,
 )

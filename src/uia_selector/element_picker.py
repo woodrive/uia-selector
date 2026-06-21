@@ -126,14 +126,20 @@ class ElementPicker(QWidget):
             return
 
         try:
-            # Get cursor position
-            cursor_pos = QCursor.pos()
-            
-            # Convert Qt coordinates to screen coordinates accounting for DPI
-            screen_x, screen_y = self._coord_helper.qt_to_screen_coordinates(cursor_pos)
+            # Use GetCursorPos directly for physical screen coordinates that match UIA
+            pt = ctypes.wintypes.POINT()
+            self._user32.GetCursorPos(ctypes.byref(pt))
+            screen_x, screen_y = pt.x, pt.y
 
             # Get control at cursor position
             control = uia_helper.get_control_at_point(screen_x, screen_y)
+
+            # ElementFromPoint often returns a container (e.g. TreeControl) instead of
+            # the actual child item (TreeItemControl). Drill down via bounding rects.
+            if control:
+                deeper = self._find_deepest_child_at_point(control, screen_x, screen_y)
+                if deeper:
+                    control = deeper
 
             if control:
                 self._current_control = control
@@ -210,6 +216,35 @@ class ElementPicker(QWidget):
             # Draw text
             painter.setPen(QColor(0, 0, 0))  # Black text
             painter.drawText(text_x, text_y, self._element_info)
+
+    def _find_deepest_child_at_point(self, control, x, y, depth=0):
+        """Recursively find the deepest child whose bounding rect contains (x, y).
+
+        ElementFromPoint skips 'virtual' children like TreeItemControl; this
+        compensates by walking children and comparing bounding rectangles.
+        """
+        if depth > 10:
+            return None
+        try:
+            child = control.GetFirstChildControl()
+            while child:
+                try:
+                    rect = child.BoundingRectangle
+                    if (rect.left <= x <= rect.right
+                            and rect.top <= y <= rect.bottom
+                            and rect.right > rect.left
+                            and rect.bottom > rect.top):
+                        deeper = self._find_deepest_child_at_point(child, x, y, depth + 1)
+                        return deeper if deeper else child
+                except Exception:
+                    pass
+                try:
+                    child = child.GetNextSiblingControl()
+                except Exception:
+                    break
+        except Exception:
+            pass
+        return None
 
     def _check_escape_key(self):
         """Check if ESC key is pressed to cancel picking."""

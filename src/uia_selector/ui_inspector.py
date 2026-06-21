@@ -1,10 +1,11 @@
 """Main UI Inspector application window."""
 
+import os
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                                 QSplitter, QTabWidget, QToolBar, QPushButton,
                                 QStatusBar, QMessageBox)
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtCore import Qt, QThread, Signal as QSignal
+from PySide6.QtGui import QAction, QIcon, QPainter, QPen, QColor
 import uiautomation as auto
 
 from .tree_panel import TreePanel
@@ -12,6 +13,132 @@ from .property_panel import PropertyPanel
 from .selector_panel import SelectorPanel
 from .element_picker import ElementPickerButton
 from .coordinate_helper import get_coordinate_helper
+
+
+class ElementCollectorThread(QThread):
+    """后台采集所有可见 UIA 元素的 BoundingRectangle。"""
+
+    elements_collected = QSignal(list)
+
+    def __init__(self, my_pid, coord_helper, start_control=None, max_depth=10):
+        super().__init__()
+        self._my_pid = my_pid
+        self._coord_helper = coord_helper
+        self._cancelled = False
+        self._start_control = start_control
+        self._max_depth = max_depth
+
+    def cancel(self):
+        self._cancelled = True
+
+    # Windows 桌面相关窗口类，不采集
+    _DESKTOP_CLASSES = {"Progman", "WorkerW"}
+
+    def run(self):
+        rects = []
+        try:
+            if self._start_control:
+                self._collect(self._start_control, rects, 0)
+            else:
+                root = auto.GetRootControl()
+                child = root.GetFirstChildControl()
+                while child and not self._cancelled:
+                    try:
+                        if (child.ProcessId != self._my_pid
+                                and child.ClassName not in self._DESKTOP_CLASSES
+                                and not child.IsOffscreen):
+                            self._collect(child, rects, 0)
+                    except Exception:
+                        pass
+                    child = child.GetNextSiblingControl()
+        except Exception:
+            pass
+        self.elements_collected.emit(rects)
+
+    def _collect(self, control, rects, depth):
+        if self._cancelled or (self._max_depth is not None and depth > self._max_depth):
+            return
+        try:
+            rect = control.BoundingRectangle
+            w = rect.right - rect.left
+            h = rect.bottom - rect.top
+            if w > 0 and h > 0:
+                l, t, w2, h2 = self._coord_helper.adjust_bounding_rectangle(rect)
+                rects.append((l, t, w2, h2))
+        except Exception:
+            pass
+        try:
+            child = control.GetFirstChildControl()
+            while child and not self._cancelled:
+                self._collect(child, rects, depth + 1)
+                child = child.GetNextSiblingControl()
+        except Exception:
+            pass
+
+
+class AllHighlightOverlay(QWidget):
+    """全屏透明覆盖层，绘制所有 UIA 元素的高亮矩形（蓝色）。"""
+
+    def __init__(self, rects):
+        super().__init__()
+        self._rects = rects
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import QRect
+        screen = QApplication.primaryScreen().virtualGeometry()
+        self.setWindowFlags(
+            Qt.WindowStaysOnTopHint |
+            Qt.FramelessWindowHint |
+            Qt.Tool |
+            Qt.WindowTransparentForInput
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setGeometry(screen)
+
+    def paintEvent(self, event):
+        from PySide6.QtCore import QRect
+        painter = QPainter(self)
+        pen = QPen(QColor(0, 100, 255), 2)
+        painter.setPen(pen)
+        fill = QColor(0, 100, 255, 3)
+        for l, t, w, h in self._rects:
+            r = QRect(l, t, w, h)
+            painter.drawRect(r)
+            painter.fillRect(r, fill)
+
+
+class ComparisonHighlightOverlay(QWidget):
+    """对比高亮覆盖层：蓝色=共同元素，红色=激活后新增元素。"""
+
+    def __init__(self, common_rects, new_rects):
+        super().__init__()
+        self._common = common_rects
+        self._new = new_rects
+        from PySide6.QtWidgets import QApplication
+        screen = QApplication.primaryScreen().virtualGeometry()
+        self.setWindowFlags(
+            Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint |
+            Qt.Tool | Qt.WindowTransparentForInput
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setGeometry(screen)
+
+    def paintEvent(self, event):
+        from PySide6.QtCore import QRect
+        painter = QPainter(self)
+        painter.setPen(QPen(QColor(0, 100, 255), 2))
+        blue_fill = QColor(0, 100, 255, 3)
+        for l, t, w, h in self._common:
+            r = QRect(l, t, w, h)
+            painter.drawRect(r)
+            painter.fillRect(r, blue_fill)
+        painter.setPen(QPen(QColor(220, 30, 30), 2))
+        red_fill = QColor(220, 30, 30, 15)
+        for l, t, w, h in self._new:
+            r = QRect(l, t, w, h)
+            painter.drawRect(r)
+            painter.fillRect(r, red_fill)
 
 
 class UIInspector(QMainWindow):
@@ -27,7 +154,11 @@ class UIInspector(QMainWindow):
     def _setup_ui(self):
         """Setup the main UI layout."""
         self.setWindowTitle("UI Automation Inspector")
-        self.setGeometry(100, 100, 1400, 800)
+        self.setGeometry(100, 100, 900, 550)
+
+        icon_path = os.path.join(os.path.dirname(__file__), "..", "..", "Main.ico")
+        if os.path.exists(icon_path):
+            self.setWindowIcon(QIcon(icon_path))
 
         # Create central widget
         central_widget = QWidget()
@@ -53,7 +184,7 @@ class UIInspector(QMainWindow):
         
         # Add author and version info to the right side of status bar
         from PySide6.QtWidgets import QLabel
-        version_label = QLabel("Powered by Bosu v1.0.0")
+        version_label = QLabel("Powered by Bosu v1.0.1")
         version_label.setStyleSheet("color: gray; font-size: 10px;")
         self.status_bar.addPermanentWidget(version_label)
 
@@ -92,6 +223,29 @@ class UIInspector(QMainWindow):
         self.highlight_action.setCheckable(True)
         self.highlight_action.toggled.connect(self._toggle_highlight)
         toolbar.addAction(self.highlight_action)
+
+        # Highlight all elements button
+        self.highlight_all_action = QAction("高亮全屏", self)
+        self.highlight_all_action.setCheckable(True)
+        self.highlight_all_action.toggled.connect(self._toggle_highlight_all)
+        toolbar.addAction(self.highlight_all_action)
+
+        toolbar.addSeparator()
+
+        # Comparison scan buttons
+        self.baseline_scan_action = QAction("① 基准扫描", self)
+        self.baseline_scan_action.triggered.connect(self._scan_baseline)
+        toolbar.addAction(self.baseline_scan_action)
+
+        self.comparison_scan_action = QAction("② 对比扫描", self)
+        self.comparison_scan_action.setEnabled(False)
+        self.comparison_scan_action.triggered.connect(self._scan_comparison)
+        toolbar.addAction(self.comparison_scan_action)
+
+        self.clear_comparison_action = QAction("清除对比", self)
+        self.clear_comparison_action.setEnabled(False)
+        self.clear_comparison_action.triggered.connect(self._clear_comparison)
+        toolbar.addAction(self.clear_comparison_action)
 
     def _create_main_tab(self) -> QWidget:
         """Create the main tab with all panels."""
@@ -145,6 +299,17 @@ class UIInspector(QMainWindow):
         
         # Coordinate helper
         self._coord_helper = get_coordinate_helper()
+
+        # All-elements highlight state
+        self._all_highlight_overlay = None
+        self._collector_thread = None
+
+        # Comparison scan state
+        self._baseline_rects = None
+        self._comparison_overlay = None
+        self._comparison_thread = None
+        self._picker_mode = 'normal'          # 'normal' | 'baseline'
+        self._comparison_target_hwnd = None   # HWND int, never goes stale
 
     def _on_tree_element_selected(self, control: auto.Control):
         """Handle element selection from tree."""
@@ -248,11 +413,137 @@ class UIInspector(QMainWindow):
             self._highlight_overlay = None
         self._highlight_control = None
 
+    def _toggle_highlight_all(self, checked: bool):
+        """Toggle full-screen highlight of all detectable UI elements."""
+        if checked:
+            if self._collector_thread and self._collector_thread.isRunning():
+                self._collector_thread.cancel()
+                self._collector_thread.wait()
+            self._clear_all_highlights()
+            self.status_bar.showMessage("正在扫描全屏组件...")
+            self._collector_thread = ElementCollectorThread(os.getpid(), self._coord_helper)
+            self._collector_thread.elements_collected.connect(self._on_elements_collected)
+            self._collector_thread.start()
+        else:
+            if self._collector_thread and self._collector_thread.isRunning():
+                self._collector_thread.cancel()
+            self._clear_all_highlights()
+            self.status_bar.showMessage("已关闭全屏高亮")
+
+    def _on_elements_collected(self, rects):
+        """Show full-screen overlay after background collection completes."""
+        if not self.highlight_all_action.isChecked():
+            return
+        self._all_highlight_overlay = AllHighlightOverlay(rects)
+        self._all_highlight_overlay.show()
+        self.status_bar.showMessage(f"已高亮 {len(rects)} 个组件")
+
+    def _clear_all_highlights(self):
+        """Remove the full-screen highlight overlay."""
+        if self._all_highlight_overlay:
+            self._all_highlight_overlay.close()
+            self._all_highlight_overlay = None
+
+    def _find_top_window(self, control):
+        """Walk up the UIA tree to find the top-level native window."""
+        current = control
+        top_window = None
+        while current:
+            try:
+                if current.NativeWindowHandle:
+                    top_window = current
+                parent = current.GetParentControl()
+                if not parent or parent == current:
+                    break
+                if parent.ControlTypeName == "PaneControl" and parent.ClassName == "#32769":
+                    break
+                current = parent
+            except Exception:
+                break
+        return top_window
+
+    def _scan_baseline(self):
+        """Hide window and activate element picker to let user select the target client."""
+        if self._comparison_thread and self._comparison_thread.isRunning():
+            return
+        self._picker_mode = 'baseline'
+        self._baseline_rects = None
+        self._clear_comparison()
+        self.comparison_scan_action.setEnabled(False)
+        self.hide()
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(100, self._activate_picker)
+
+    def _on_baseline_element_picked(self, control):
+        """Find the target window from the picked element and start baseline scan."""
+        top_window = self._find_top_window(control)
+        if not top_window:
+            self.status_bar.showMessage("无法找到目标顶层窗口")
+            return
+        self._comparison_target_hwnd = top_window.NativeWindowHandle
+        self.status_bar.showMessage("正在采集基准状态...")
+        t = ElementCollectorThread(os.getpid(), self._coord_helper,
+                                   start_control=top_window, max_depth=12)
+        t.elements_collected.connect(self._on_baseline_collected)
+        self._comparison_thread = t
+        t.start()
+
+    def _on_baseline_collected(self, rects):
+        self._baseline_rects = rects
+        self._comparison_overlay = ComparisonHighlightOverlay(rects, [])
+        self._comparison_overlay.show()
+        self.comparison_scan_action.setEnabled(True)
+        self.clear_comparison_action.setEnabled(True)
+        self.status_bar.showMessage(
+            f"基准已采集 {len(rects)} 个元素（蓝色），请激活目标后点击「② 对比扫描」"
+        )
+
+    def _scan_comparison(self):
+        """Re-scan the target window and highlight newly visible elements in red."""
+        if not self._baseline_rects or not self._comparison_target_hwnd:
+            return
+        if self._comparison_thread and self._comparison_thread.isRunning():
+            return
+        # Re-acquire a fresh COM reference from the stable HWND
+        fresh_window = auto.ControlFromHandle(self._comparison_target_hwnd)
+        if not fresh_window:
+            self.status_bar.showMessage("目标窗口已关闭或无法访问")
+            return
+        self._clear_comparison()
+        self.status_bar.showMessage("正在采集激活后状态...")
+        t = ElementCollectorThread(os.getpid(), self._coord_helper,
+                                   start_control=fresh_window, max_depth=12)
+        t.elements_collected.connect(self._on_comparison_collected)
+        self._comparison_thread = t
+        t.start()
+
+    def _on_comparison_collected(self, compare_rects):
+        baseline_set = set(self._baseline_rects)
+        new_only = [r for r in compare_rects if r not in baseline_set]
+        self._comparison_overlay = ComparisonHighlightOverlay(self._baseline_rects, new_only)
+        self._comparison_overlay.show()
+        self.clear_comparison_action.setEnabled(True)
+        self.status_bar.showMessage(
+            f"对比完成：蓝色 {len(self._baseline_rects)} 个基准元素，红色 {len(new_only)} 个新增元素"
+        )
+
+    def _clear_comparison(self):
+        """Close the comparison overlay."""
+        if self._comparison_overlay:
+            self._comparison_overlay.close()
+            self._comparison_overlay = None
+        self.clear_comparison_action.setEnabled(False)
+
     def _on_element_picked(self, control: auto.Control):
         """Handle element picked from picker tool."""
-        # Show main window again
         self.show()
-        
+
+        if self._picker_mode == 'baseline':
+            self._picker_mode = 'normal'
+            if control:
+                self._on_baseline_element_picked(control)
+            return
+
         if not control:
             return
 
@@ -289,7 +580,7 @@ class UIInspector(QMainWindow):
         
     def _on_picker_cancelled(self):
         """Handle element picker cancelled."""
-        # Show main window again when cancelled
+        self._picker_mode = 'normal'
         self.show()
         self.status_bar.showMessage("Element selection cancelled")
 
